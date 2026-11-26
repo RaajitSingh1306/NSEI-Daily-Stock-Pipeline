@@ -1,10 +1,10 @@
 """
 PySpark Transform: NSEI Raw → Processed
-Reads raw Parquet from S3 (date partition + 1 prior day for LAG),
+Reads raw Parquet from S3 (run date + up to 7 prior days for LAG),
 engineers features, writes processed Parquet back to S3.
 
 Features:
-  prev_close          LAG(close, 1) — requires 2-day window read
+  prev_close          LAG(close, 1) - last available close in the 7 prior calendar days
   daily_return        (close - prev_close) / prev_close
   vwap                (high + low + close) / 3
   dollar_volume       close * volume
@@ -48,27 +48,32 @@ def get_spark(s3_endpoint: str = "http://localstack:4566") -> SparkSession:
     )
 
 
-def _prior_date(ds: str) -> str:
-    return (datetime.strptime(ds, "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+def _lookback_dates(ds: str, days: int = 7) -> list:
+    # run_date plus up to `days` prior calendar days, oldest first.
+    # Weekends/holidays have no partition, so LAG needs more than 1 day back.
+    d0 = datetime.strptime(ds, "%Y-%m-%d")
+    return [(d0 - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days, -1, -1)]
 
 
 def transform(spark: SparkSession, input_path: str, output_path: str, run_date: str) -> int:
-    prior_date = _prior_date(run_date)
+    lookback = _lookback_dates(run_date)
 
-    # ── Read today + 1 prior day so LAG has context ───────────────────────────
+    # -- Read run_date + up to 7 prior calendar days so LAG spans weekends/holidays --
     frames = []
-    for dt in (prior_date, run_date):
+    for dt in lookback:
         partition_path = f"{input_path}/date={dt}"
         try:
             frames.append(
                 spark.read.parquet(partition_path)
                      .withColumn("_partition_date", F.lit(dt))
             )
-        except Exception:
+        except Exception as exc:
+            if "PATH_NOT_FOUND" not in str(exc) and "Path does not exist" not in str(exc):
+                raise
             logger.warning("No partition found at %s — skipping", partition_path)
 
     if not frames:
-        raise RuntimeError(f"No input data found for {run_date} or {prior_date}")
+        raise RuntimeError(f"No input data found for any of {lookback}")
 
     from functools import reduce
     from pyspark.sql import DataFrame
@@ -105,7 +110,7 @@ def transform(spark: SparkSession, input_path: str, output_path: str, run_date: 
         logger.warning("Quarantining %d bad rows", bad_count)
         (
             bad.filter(F.col("trade_date") == F.lit(run_date))
-               .write.mode("append")
+               .write.mode("overwrite")
                .parquet(f"{output_path}/_quarantine/date={run_date}")
         )
 

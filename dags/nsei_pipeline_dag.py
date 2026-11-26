@@ -97,7 +97,7 @@ def ingest_nsei_data(**context):
 
             table = pa.Table.from_pandas(df)
             buf   = io.BytesIO()
-            pq.write_table(table, buf)
+            pq.write_table(table, buf, coerce_timestamps="us", allow_truncated_timestamps=True)
             buf.seek(0)
 
             key = f"{S3_RAW_PREFIX}/date={ds}/symbol={symbol}/data.parquet"
