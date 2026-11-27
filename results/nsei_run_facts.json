@@ -1,0 +1,108 @@
+{
+  "cpu_count_vm": 16,
+  "dbt_last_invocation": {
+    "command": "test",
+    "dbt_version": "1.12.7",
+    "generated_at": "2026-11-27T05:29:43.574404Z",
+    "n_results": 9,
+    "status_counts": {
+      "pass": 9
+    },
+    "unique_ids": [
+      "test.nsei_pipeline.dbt_utils_expression_is_true_stg_nsei_daily_close_price___0.aab034387c",
+      "test.nsei_pipeline.dbt_utils_expression_is_true_stg_nsei_daily_high_price___low_price.809eb73e7d",
+      "test.nsei_pipeline.not_null_stg_nsei_daily_close_price.32bc64ab7f",
+      "test.nsei_pipeline.not_null_stg_nsei_daily_symbol.9259bb1b85",
+      "test.nsei_pipeline.not_null_stg_nsei_daily_trade_date.666b6a391c",
+      "test.nsei_pipeline.not_null_stg_nsei_daily_volume.5e7d938db1",
+      "test.nsei_pipeline.source_not_null_raw_nsei_daily_close.8cd8cc3ace",
+      "test.nsei_pipeline.source_not_null_raw_nsei_daily_symbol.a8bec73241",
+      "test.nsei_pipeline.source_not_null_raw_nsei_daily_trade_date.ad2bbdd4f5"
+    ]
+  },
+  "duckdb": {
+    "raw_nsei_daily": {
+      "dates": 2,
+      "first_date": "2025-04-25",
+      "last_date": "2025-04-28",
+      "symbols": 10
+    },
+    "raw_rows_per_date": {
+      "2025-04-25": [
+        10,
+        0
+      ],
+      "2025-04-28": [
+        10,
+        10
+      ]
+    },
+    "tables": {
+      "main_marts.mart_nsei_rolling_metrics": {
+        "columns": 25,
+        "rows": 20,
+        "type": "BASE TABLE"
+      },
+      "main_marts.mart_sector_performance": {
+        "columns": 13,
+        "rows": 12,
+        "type": "BASE TABLE"
+      },
+      "main_seeds.seed_symbol_metadata": {
+        "columns": 3,
+        "rows": 30,
+        "type": "BASE TABLE"
+      },
+      "main_staging.stg_nsei_daily": {
+        "columns": 17,
+        "rows": 20,
+        "type": "VIEW"
+      },
+      "raw.nsei_daily": {
+        "columns": 17,
+        "rows": 20,
+        "type": "BASE TABLE"
+      }
+    }
+  },
+  "generated_at_utc": "2026-11-27T05:40:27+00:00",
+  "python": "3.11.9",
+  "task_timing_seconds": {
+    "2025-04-25": {
+      "dbt_run": 6.3,
+      "dbt_seed": 6.9,
+      "dbt_test": 7.0,
+      "ingest_nsei_data": 3.6,
+      "load_to_duckdb": 0.3,
+      "send_pipeline_summary": 0.1,
+      "spark_transform": 22.7,
+      "total": 47.6,
+      "validate_raw_data": 0.7
+    },
+    "2025-04-28": {
+      "dbt_run": 5.9,
+      "dbt_seed": 21.1,
+      "dbt_test": 6.1,
+      "ingest_nsei_data": 2.8,
+      "load_to_duckdb": 0.3,
+      "send_pipeline_summary": 0.0,
+      "spark_transform": 21.3,
+      "total": 58.3,
+      "validate_raw_data": 0.8
+    },
+    "_method": "difference of consecutive task end_date values (tasks run sequentially)"
+  },
+  "versions": {
+    "apache-airflow": "2.9.1",
+    "boto3": "1.43.117",
+    "dbt-core": "1.12.7",
+    "dbt-duckdb": "1.9.6",
+    "duckdb": "1.2.2",
+    "pandas": "2.1.4",
+    "pyarrow": "14.0.2",
+    "pyspark": "3.5.4",
+    "s3fs": "2026.9.0",
+    "yfinance": "1.8.0"
+  },
+  "vm_mem_total_gb": 7.59
+}

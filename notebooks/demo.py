@@ -20,7 +20,7 @@ def main():
     # Rolling metrics mart
     df = con.execute("""
         SELECT trade_date, symbol, close, rolling_vol_21d, rolling_return_21d
-        FROM marts.mart_nsei_rolling_metrics
+        FROM main_marts.mart_nsei_rolling_metrics
         ORDER BY trade_date DESC
         LIMIT 500
     """).df()
@@ -29,7 +29,7 @@ def main():
     # Sector performance mart
     sector = con.execute("""
         SELECT sector, avg_return_21d, avg_vol_21d
-        FROM marts.mart_sector_performance
+        FROM main_marts.mart_sector_performance
         ORDER BY avg_return_21d DESC
     """).df()
     print("\nSector Performance:")
