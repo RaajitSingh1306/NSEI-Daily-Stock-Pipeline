@@ -354,6 +354,8 @@ print(con.execute('''
 "
 ```
 
+To run `notebooks/demo.py` on the host, copy the database out of the volume first (`docker cp docker-airflow-scheduler-1:/opt/warehouse/nsei.duckdb warehouse/nsei.duckdb`); it needs duckdb, pandas and matplotlib on the host.
+
 Inspect objects in LocalStack S3:
 
 ```bash

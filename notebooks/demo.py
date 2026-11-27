@@ -19,7 +19,7 @@ def main():
 
     # Rolling metrics mart
     df = con.execute("""
-        SELECT trade_date, symbol, close, rolling_vol_21d, rolling_return_21d
+        SELECT trade_date, symbol, close_price, vol_20d, return_20d_avg
         FROM main_marts.mart_nsei_rolling_metrics
         ORDER BY trade_date DESC
         LIMIT 500
@@ -28,9 +28,9 @@ def main():
 
     # Sector performance mart
     sector = con.execute("""
-        SELECT sector, avg_return_21d, avg_vol_21d
+        SELECT trade_date, sector, sector_return, sector_vol
         FROM main_marts.mart_sector_performance
-        ORDER BY avg_return_21d DESC
+        ORDER BY trade_date DESC, sector_return DESC
     """).df()
     print("\nSector Performance:")
     print(sector)
@@ -38,8 +38,8 @@ def main():
     # Plot rolling vol for top 3 symbols
     for sym in df["symbol"].unique()[:3]:
         sub = df[df["symbol"] == sym].sort_values("trade_date")
-        plt.plot(sub["trade_date"], sub["rolling_vol_21d"], label=sym)
-    plt.title("21-Day Rolling Volatility — NSEI Top Symbols")
+        plt.plot(sub["trade_date"], sub["vol_20d"], label=sym)
+    plt.title("20-Day Rolling Volatility — NSEI Top Symbols")
     plt.legend()
     plt.tight_layout()
     plt.savefig("notebooks/rolling_vol_demo.png", dpi=150)
