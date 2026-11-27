@@ -159,6 +159,9 @@ def validate_raw_data(**context):
         logger.warning("DQ issues: %s", issues)
 
     context["ti"].xcom_push(key="dq_issues", value=issues)
+    tool_errors = [i for i in issues if "validation error" in i]
+    if tool_errors:
+        raise RuntimeError(f"validate_raw_data could not read {len(tool_errors)} file(s): {tool_errors[:3]}")
     logger.info("Validation complete — %d issue(s)", len(issues))
 
 
@@ -241,14 +244,23 @@ def load_to_duckdb(**context):
 
 
 def run_dbt_seed(**context):
+    import os
     import subprocess
+    if not os.path.isdir(os.path.join(DBT_PROJECT_DIR, "dbt_packages", "dbt_utils")):
+        deps = subprocess.run(
+            ["dbt", "deps", "--profiles-dir", DBT_PROFILES_DIR, "--project-dir", DBT_PROJECT_DIR],
+            capture_output=True, text=True,
+        )
+        logger.info(deps.stdout)
+        if deps.returncode != 0:
+            raise RuntimeError(f"dbt deps failed:\n{deps.stdout[-3000:]}\n{deps.stderr}")
     result = subprocess.run(
         ["dbt", "seed", "--profiles-dir", DBT_PROFILES_DIR, "--project-dir", DBT_PROJECT_DIR],
         capture_output=True, text=True,
     )
     logger.info(result.stdout)
     if result.returncode != 0:
-        raise RuntimeError(f"dbt seed failed:\n{result.stderr}")
+        raise RuntimeError(f"dbt seed failed:\n{result.stdout[-3000:]}\n{result.stderr}")
 
 
 def run_dbt_models(**context):
@@ -265,7 +277,7 @@ def run_dbt_models(**context):
     )
     logger.info(result.stdout)
     if result.returncode != 0:
-        raise RuntimeError(f"dbt run failed:\n{result.stderr}")
+        raise RuntimeError(f"dbt run failed:\n{result.stdout[-3000:]}\n{result.stderr}")
 
 
 def run_dbt_tests(**context):
@@ -276,7 +288,7 @@ def run_dbt_tests(**context):
     )
     logger.info(result.stdout)
     if result.returncode != 0:
-        raise RuntimeError(f"dbt test failed:\n{result.stderr}")
+        raise RuntimeError(f"dbt test failed:\n{result.stdout[-3000:]}\n{result.stderr}")
 
 
 def send_pipeline_summary(**context):

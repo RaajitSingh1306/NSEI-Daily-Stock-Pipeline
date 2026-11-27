@@ -35,8 +35,12 @@ This starts 5 containers:
 | `airflow-scheduler` | Runs DAGs on schedule | — |
 | `localstack` | S3 emulation (no AWS account needed) | 4566 |
 
-**Wait ~60 seconds** for `airflow-init` to finish installing packages and
-running `airflow db upgrade`. Check it's done:
+The first `docker compose up -d` builds the image (Java 17, pip packages, Spark jars).
+On a slow link this is a one-time cost (measured at ~75 kB/s: apt 12 min, pip 55 min);
+later starts take seconds.
+
+**Wait ~30 seconds** for `airflow-init` to finish `airflow db init` and create the
+admin user. Check it's done:
 
 ```bash
 docker compose logs airflow-init | tail -5
@@ -62,7 +66,8 @@ You should see the DAG `nsei_daily_pipeline` listed but **paused**.
 Option A — via UI:
 1. Click `nsei_daily_pipeline`
 2. Click the ▶ (Trigger DAG) button → "Trigger DAG w/ config"
-3. Enter: `{"ds": "2025-04-24"}`
+3. Leave the config as `{}`. The run's `ds` is its logical date (today for a UI trigger);
+   `--conf` cannot override it. For a past date use Option B.
 4. Click Trigger
 
 Option B — via CLI:
@@ -72,8 +77,7 @@ docker compose ps
 
 # Trigger
 docker exec -it docker-airflow-scheduler-1 \
-  airflow dags trigger nsei_daily_pipeline \
-  --conf '{"ds": "2025-04-24"}'
+  airflow dags trigger nsei_daily_pipeline -e 2025-04-24
 ```
 
 ---
