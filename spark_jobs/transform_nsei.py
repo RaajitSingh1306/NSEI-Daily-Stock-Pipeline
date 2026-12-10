@@ -6,7 +6,7 @@ engineers features, writes processed Parquet back to S3.
 Features:
   prev_close          LAG(close, 1) - last available close in the 7 prior calendar days
   daily_return        (close - prev_close) / prev_close
-  vwap                (high + low + close) / 3
+  typical_price       (high + low + close) / 3
   dollar_volume       close * volume
   intraday_range_pct  (high - low) / open * 100
   gap_pct             (open - prev_close) / prev_close * 100
@@ -129,7 +129,7 @@ def transform(spark: SparkSession, input_path: str, output_path: str, run_date: 
                 F.col("prev_close").isNotNull() & (F.col("prev_close") != 0),
                 (F.col("close") - F.col("prev_close")) / F.col("prev_close")
             ).otherwise(F.lit(None).cast(DoubleType())))
-        .withColumn("vwap",
+        .withColumn("typical_price",
             (F.col("high") + F.col("low") + F.col("close")) / F.lit(3.0))
         .withColumn("dollar_volume",
             F.col("close") * F.col("volume").cast(DoubleType()))
@@ -157,7 +157,7 @@ def transform(spark: SparkSession, input_path: str, output_path: str, run_date: 
         "volume",
         "prev_close",
         "daily_return",
-        "vwap",
+        "typical_price",
         "dollar_volume",
         "intraday_range_pct",
         "gap_pct",

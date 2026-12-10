@@ -8,7 +8,7 @@
 [![Containers](https://img.shields.io/badge/Containers-Docker%20Compose-2496ED)](#10-getting-started)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#16-license--disclaimer)
 
-A production-grade, end-to-end quantitative financial data engineering lakehouse that ingests daily market data for **10 National Stock Exchange of India (NSE) symbols (configurable)**, stores raw events in an S3 data lake, executes distributed PySpark transformations, ingests cleaned datasets into a DuckDB analytical warehouse, and models dimensional feature marts using **dbt Core**. The pipeline functions as an institutional **ML Feature Store**, directly materializing rolling volatility, drawdown, and liquidity features utilized by downstream machine learning models (such as the [Volatility Intelligence Platform](https://github.com/RaajitSingh1306/volatility-intelligence-platform)).
+A containerised local financial data-engineering pipeline (Airflow + PySpark + LocalStack S3 + DuckDB + dbt Core) that ingests daily market data for **10 National Stock Exchange of India (NSE) symbols (configurable)**, stores raw Parquet in LocalStack S3, executes PySpark transformations, loads cleaned datasets into DuckDB, and models dimensional feature marts with **dbt Core**. The verified end-to-end run (`results/nsei_run_facts.json`) covers **2 trading dates and 20 rows**.
 
 ---
 
@@ -40,7 +40,7 @@ The automated daily lakehouse handles the complete lifecycle of financial time-s
 - **Market Holiday Gating (disabled in local dev)**: `check_market_day` currently always routes to ingestion; the trading-calendar check is commented out in the DAG (see Limitations).
 - **Raw Lake Ingestion (Airflow + S3)**: Pulls daily OHLCV records for 10 tickers (default `nsei_symbols`) and stores raw compressed Parquet files into S3 partitioned by `date=YYYY-MM-DD/symbol=XYZ/`.
 - **Pre-Spark Data Quality Gate**: `validate_raw_data` checks nulls, high < low and non-positive close and logs the issues; it fails the run if a file cannot be read. It does not move rows. The Spark job quarantines bad rows (next item).
-- **Distributed Transformations (PySpark)**: Computes VWAP (typical price: (high + low + close) / 3, not volume-weighted), daily return, intraday price range %, gap %, and green candle flags; writes clean partitioned Parquet to the processed layer and appends bad rows to `processed/nsei/daily/_quarantine/date=YYYY-MM-DD/`.
+- **Distributed Transformations (PySpark)**: Computes typical price (`(high + low + close) / 3`), daily return, intraday price range %, gap %, and green candle flags; writes clean partitioned Parquet to the processed layer and appends bad rows to `processed/nsei/daily/_quarantine/date=YYYY-MM-DD/`.
 - **Vectorized Analytical Loading (DuckDB)**: Copies processed Parquet batches into DuckDB using high-throughput `httpfs` S3 streaming.
 - **Data Modeling & Feature Store (dbt Core)**: Builds staging views and physical dimensional marts:
   - `mart_nsei_rolling_metrics`: 5d, 10d, and 20d rolling returns, rolling volatility, Sharpe ratio, and drawdown from rolling highs.
@@ -51,7 +51,7 @@ The automated daily lakehouse handles the complete lifecycle of financial time-s
 
 ## 2. Why It Was Built
 
-- **Decoupling ETL from Machine Learning**: Machine learning training scripts should never perform raw network scraping or ad-hoc data cleaning. This pipeline establishes an enterprise lakehouse that materializes clean, verified features into a centralized store.
+- **Decoupling ETL from Machine Learning**: Separates market data ingestion and cleaning from downstream analytical modeling by materializing typed, tested tables in DuckDB.
 - **Guaranteed Idempotency & Replayability**: Financial pipelines must support historical backfills and network retries gracefully. Every stage uses atomic partition replacement (`DELETE + INSERT` keyed on `trade_date`), ensuring zero duplicate records upon re-execution.
 - **Local Cloud Parity**: Utilizes LocalStack to emulate AWS S3 locally inside Docker, allowing rigorous distributed testing of Spark and cloud storage patterns without incurring cloud billing.
 
@@ -85,7 +85,7 @@ The automated daily lakehouse handles the complete lifecycle of financial time-s
 │                    PYSPARK DISTRIBUTED TRANSFORM                       │
 │                       (spark_jobs/transform_nsei.py)                   │
 │                                                                        │
-│   - VWAP, daily return, dollar volume, intraday range %, gap %        │
+│   - typical_price, daily return, dollar volume, intraday range %, gap % │
 │   - Writes to s3://nsei-datalake/processed/nsei/daily/                 │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
@@ -101,9 +101,9 @@ The automated daily lakehouse handles the complete lifecycle of financial time-s
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        DBT CORE SEMANTIC LAYER                         │
 │                                                                        │
-│   ├── staging.stg_nsei_daily (Type-cast clean staging views)           │
-│   ├── marts.mart_nsei_rolling_metrics ──► ML Feature Store for VIP     │
-│   └── marts.mart_sector_performance   ──► Cross-Sectional Breadth/Rank │
+│   ├── main_staging.stg_nsei_daily (Type-cast clean staging views)       │
+│   ├── main_marts.mart_nsei_rolling_metrics                             │
+│   └── main_marts.mart_sector_performance   (Cross-Sectional Breadth)   │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -134,7 +134,7 @@ Versions are those installed in the verified run (`results/nsei_run_facts.json`)
 - **Format**: Partitioned Apache Parquet with Snappy compression.
 - **S3 Bucket Structure**:
   - `s3://nsei-datalake/raw/nsei/daily/date=YYYY-MM-DD/symbol=XYZ/` (7 raw OHLCV columns + ingestion timestamps).
-  - `s3://nsei-datalake/processed/nsei/daily/date=YYYY-MM-DD/symbol=XYZ/` (16 columns: OHLCV, prev_close, daily_return, vwap, dollar_volume, intraday_range_pct, gap_pct, is_green, ingested_at, processed_at; `symbol` is also the partition key).
+  - `s3://nsei-datalake/processed/nsei/daily/date=YYYY-MM-DD/symbol=XYZ/` (16 columns: OHLCV, prev_close, daily_return, typical_price, dollar_volume, intraday_range_pct, gap_pct, is_green, ingested_at, processed_at; `symbol` is also the partition key).
   - `s3://nsei-datalake/quarantine/` (reserved and empty: only a `.keep` marker). Spark writes bad rows to `processed/nsei/daily/_quarantine/date=YYYY-MM-DD/`.
 - **Dimension Data**: `seeds/seed_symbol_metadata.csv` mapping symbols to industry, sector, and market cap tiers.
 
@@ -145,7 +145,7 @@ Versions are those installed in the verified run (`results/nsei_run_facts.json`)
 1. **`check_market_day` (BranchPythonOperator)**: Currently always returns `ingest_nsei_data`: the trading-calendar check (`spark_jobs/nsei_utils.is_trading_day`) is commented out for local dev, so `skip_non_trading_day` is always skipped.
 2. **`ingest_nsei_data` (PythonOperator)**: Queries Yahoo Finance for the configured symbols (10 by default); writes raw partitioned Parquet directly to LocalStack S3 (`raw/` prefix).
 3. **`validate_raw_data` (PythonOperator)**: Reads each raw file and checks null OHLCV values, high < low and non-positive close; logs data issues as warnings and fails the task if a file cannot be read.
-4. **`spark_transform` (BashOperator / PySpark)**: Executes `transform_nsei.py` to calculate VWAP (typical price), returns, range %, gap %, and green candle indicators (reads a 7-calendar-day lookback so a Monday's `prev_close` is Friday's close); writes partitioned Parquet to `processed/` prefix; rows with null close/volume, high < low or close <= 0 are appended to `processed/nsei/daily/_quarantine/`.
+4. **`spark_transform` (BashOperator / PySpark)**: Executes `transform_nsei.py` to calculate typical price, returns, range %, gap %, and green candle indicators (reads a 7-calendar-day lookback so a Monday's `prev_close` is Friday's close); writes partitioned Parquet to `processed/` prefix; rows with null close/volume, high < low or close <= 0 are appended to `processed/nsei/daily/_quarantine/`.
 5. **`load_to_duckdb` (PythonOperator)**: Connects to DuckDB via `httpfs` extension; reads processed Parquet from LocalStack S3 into raw warehouse tables.
 6. **`dbt_seed` (PythonOperator)**: Loads static symbol sector metadata dimension table (`seed_symbol_metadata`).
 7. **`dbt_run` (PythonOperator)**: Builds staging views (`stg_nsei_daily`) and physical marts (`mart_nsei_rolling_metrics`, `mart_sector_performance`).
@@ -161,7 +161,7 @@ Versions are those installed in the verified run (`results/nsei_run_facts.json`)
 | **DuckDB `httpfs` couldn't connect to LocalStack S3** | `load_to_duckdb` task failed with S3 endpoint read errors because DuckDB defaults to public AWS endpoints | Added explicit S3 endpoint overrides in the DAG: `SET s3_endpoint='localstack:4566'; SET s3_use_ssl=false;` to redirect DuckDB's httpfs extension directly to the local emulated S3 container |
 | **dbt `mart_sector_performance` failed** on missing seed table | Mart SQL model referenced `seed_symbol_metadata` which had not been loaded into DuckDB yet, causing referential integrity failures | Added `dbt_seed` as an explicit upstream Airflow DAG task before `dbt_run`, ensuring dimension metadata exists before mart materialization |
 | **Airflow metadata DB race condition** on first boot | `airflow-webserver` started before `airflow-init` completed creating the admin user and migrating the Postgres schema, causing container crash loops | Configured `depends_on` and health check exit conditions in `docker-compose.yml` so the webserver and scheduler strictly wait for the init container to finish with exit code 0 |
-| **Spark JVM memory exhaustion** inside Docker | PySpark default JVM memory allocations exceeded the 4GB local Docker memory limit, triggering out-of-memory (OOM) container kills | Configured Spark in `local[*]` mode with constrained executor memory flags, and used Parquet's columnar format with Snappy compression to minimize the in-memory footprint |
+| **Spark JVM memory exhaustion** inside Docker | PySpark default JVM memory allocations exceeded the 4GB local Docker memory limit, triggering out-of-memory (OOM) container kills | Configured Spark in `local[*]` mode with adaptive query execution (`spark.sql.adaptive.enabled=true`) and Snappy-compressed Parquet to keep memory footprint low |
 | **Data duplication on re-runs / backfills** | Re-triggering the DAG for the same date inserted duplicate rows into DuckDB warehouse tables | Implemented **atomic partition replacement** — every loading and staging stage uses `DELETE + INSERT` keyed strictly on `trade_date`, making all tasks strictly idempotent |
 | **Zero-price and null anomalies** in raw yfinance data | Tickers occasionally returned `0.0` close prices or `NaN` volume during market holidays or ticker renames | Added a **pre-Spark data quality check** (`validate_raw_data`) that logs invalid records, and a Spark quarantine step that moves rows with null close/volume, high < low or close <= 0 to `processed/nsei/daily/_quarantine/` before transformation |
 | **Spark could not start in the Airflow image** | `spark-submit` failed with `JAVA_HOME is not set`; the base image has no JVM | `docker/Dockerfile.airflow` installs OpenJDK 17 and procps; pip packages and Spark jars are baked into the image |
@@ -286,7 +286,7 @@ From the project root, create host volume folders:
 
 ```bash
 git clone https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline.git
-cd "NSEI Daily Stock Pipeline"
+cd NSEI-Daily-Stock-Pipeline
 mkdir -p logs data
 ```
 
@@ -379,8 +379,8 @@ docker exec -it docker-localstack-1 \
 
 ## 13. Connected Portfolio Projects
 
-- **[Volatility Intelligence Platform](https://github.com/RaajitSingh1306/volatility-intelligence-platform)**: Consumes the rolling volatility, Sharpe, and drawdown metrics materialized in `marts.mart_nsei_rolling_metrics` as feature inputs.
-- **[Nifty Sector Rotation](https://github.com/RaajitSingh1306/Nifty-Sector-Rotation)**: Directly utilizes the cross-sectional breadth and sector momentum rankings computed in `marts.mart_sector_performance`.
+- [Volatility Intelligence Platform](https://github.com/RaajitSingh1306/volatility-intelligence-platform)
+- [Nifty Sector Rotation](https://github.com/RaajitSingh1306/Nifty-Sector-Rotation)
 
 ---
 

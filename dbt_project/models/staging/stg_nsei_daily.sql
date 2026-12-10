@@ -17,7 +17,7 @@ cleaned AS (
         volume::BIGINT           AS volume,
         prev_close::DOUBLE       AS prev_close,
         daily_return::DOUBLE     AS daily_return,
-        vwap::DOUBLE             AS vwap,
+        typical_price::DOUBLE    AS typical_price,
         dollar_volume::DOUBLE    AS dollar_volume,
         intraday_range_pct::DOUBLE AS intraday_range_pct,
         gap_pct::DOUBLE          AS gap_pct,

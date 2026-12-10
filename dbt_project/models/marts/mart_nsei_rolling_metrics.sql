@@ -17,7 +17,7 @@ rolling AS (
         close_price,
         volume,
         daily_return,
-        vwap,
+        typical_price,
         dollar_volume,
         intraday_range_pct,
         gap_pct,
@@ -100,12 +100,14 @@ rolling AS (
 SELECT
     *,
     CASE
+        WHEN vol_20d IS NULL THEN NULL
         WHEN vol_20d * SQRT(252) > 0.35 THEN 'high_vol'
         WHEN vol_20d * SQRT(252) > 0.18 THEN 'medium_vol'
         ELSE 'low_vol'
     END AS vol_regime,
 
     CASE
+        WHEN roc_20d IS NULL THEN NULL
         WHEN roc_20d >  5 THEN 'uptrend'
         WHEN roc_20d < -5 THEN 'downtrend'
         ELSE 'sideways'

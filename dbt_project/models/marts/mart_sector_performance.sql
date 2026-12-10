@@ -51,5 +51,8 @@ sector_agg AS (
 SELECT
     *,
     ROUND(gainers::DOUBLE / NULLIF(num_stocks, 0) * 100, 1)            AS breadth_pct,
-    RANK() OVER (PARTITION BY trade_date ORDER BY sector_return DESC)   AS daily_rank
+    CASE
+        WHEN sector_return IS NOT NULL
+        THEN RANK() OVER (PARTITION BY trade_date ORDER BY sector_return DESC)
+    END AS daily_rank
 FROM sector_agg

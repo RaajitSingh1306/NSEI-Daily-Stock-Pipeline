@@ -19,7 +19,7 @@ create them as root-owned and Airflow will fail to write logs.
 
 ---
 
-## Step 3 — Start the stack
+## Step 2 — Start the stack
 
 ```bash
 cd docker
@@ -49,7 +49,7 @@ docker compose logs airflow-init | tail -5
 
 ---
 
-## Step 4 — Open Airflow UI
+## Step 3 — Open Airflow UI
 
 ```
 http://localhost:8080
@@ -61,7 +61,7 @@ You should see the DAG `nsei_daily_pipeline` listed but **paused**.
 
 ---
 
-## Step 5 — Trigger a manual run for a past date
+## Step 4 — Trigger a manual run for a past date
 
 Option A — via UI:
 1. Click `nsei_daily_pipeline`
@@ -82,7 +82,7 @@ docker exec -it docker-airflow-scheduler-1 \
 
 ---
 
-## Step 6 — Watch it run
+## Step 5 — Watch it run
 
 In the Airflow UI → click the DAG → Graph view.
 
@@ -97,7 +97,7 @@ Airflow container (set via `AIRFLOW_VAR_SPARK_MASTER=local[*]`).
 
 ---
 
-## Step 7 — Query the results
+## Step 6 — Query the results
 
 ```bash
 # Open a Python shell inside the Airflow container
@@ -112,12 +112,12 @@ con = duckdb.connect("/opt/warehouse/nsei.duckdb")
 con.execute("SELECT * FROM raw.nsei_daily LIMIT 5").df()
 
 # Staging
-con.execute("SELECT * FROM staging.stg_nsei_daily LIMIT 5").df()
+con.execute("SELECT * FROM main_staging.stg_nsei_daily LIMIT 5").df()
 
 # Rolling metrics mart
 con.execute("""
     SELECT symbol, trade_date, vol_regime, sharpe_20d, drawdown_from_20d_high
-    FROM marts.mart_nsei_rolling_metrics
+    FROM main_marts.mart_nsei_rolling_metrics
     ORDER BY trade_date DESC, symbol
     LIMIT 10
 """).df()
@@ -125,14 +125,14 @@ con.execute("""
 # Sector performance
 con.execute("""
     SELECT trade_date, sector, sector_return, breadth_pct, daily_rank
-    FROM marts.mart_sector_performance
+    FROM main_marts.mart_sector_performance
     ORDER BY trade_date DESC, daily_rank
 """).df()
 ```
 
 ---
 
-## Step 8 — Verify S3 raw files
+## Step 7 — Verify S3 raw files
 
 ```bash
 # List what landed in LocalStack S3
