@@ -266,7 +266,6 @@ NSEI Daily Stock Pipeline/
 │   └── localstack_init.sh          # S3 bucket creation script
 ├── notebooks/
 │   └── demo.py                     # DuckDB querying demo script
-├── How_to_run.md                   # Detailed deployment runbook
 ├── requirements.txt                # Local development dependencies
 └── ReadMe.md                       # Project documentation
 ```
@@ -282,7 +281,7 @@ NSEI Daily Stock Pipeline/
 
 ### Step 1: Directory Initialization
 
-From the project root, create host volume folders:
+From the project root, create host volume folders (mounted in `docker-compose.yml`; creating them beforehand prevents Docker from initializing them as root-owned and blocking Airflow log writes):
 
 ```bash
 git clone https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline.git
@@ -299,9 +298,17 @@ cd docker
 docker compose up -d
 ```
 
-This starts 5 containers: `postgres`, `airflow-init`, `airflow-webserver`, `airflow-scheduler`, and `localstack`.
+This starts 5 containers (first build installs OpenJDK 17, pip packages, and Spark jars as a one-time image build cost; subsequent starts take seconds):
 
-Verify setup completion:
+| Container | Purpose | Port |
+|---|---|---|
+| `postgres` | Airflow metadata DB | internal |
+| `airflow-init` | One-time DB migration + admin user creation | — |
+| `airflow-webserver` | Airflow Web UI | `8080` |
+| `airflow-scheduler` | Runs DAGs on schedule (`AIRFLOW_VAR_SPARK_MASTER=local[*]`) | — |
+| `localstack` | AWS S3 emulation (no AWS account needed) | `4566` |
+
+Wait ~30 seconds for `airflow-init` to complete and verify setup:
 
 ```bash
 docker compose logs airflow-init | tail -5
@@ -315,28 +322,44 @@ Open your browser:
 - **Username**: `admin`
 - **Password**: `admin`
 
-### Step 4: Trigger Pipeline
+You will see `nsei_daily_pipeline` listed (paused initially).
 
-**Via Web UI:** triggers the run for today's logical date (`--conf` cannot set `ds`). For a past date use the CLI below.
+### Step 4: Trigger Pipeline & Backfills
 
-**Via CLI:**
+**Via Web UI:** Click `nsei_daily_pipeline` → click ▶ (**Trigger DAG w/ config**) → leave config as `{}` → click **Trigger**. UI runs use today's logical `ds` (`--conf` cannot override `ds`). In Graph view, watch:
+`check_market_day → ingest_nsei_data → validate_raw_data → spark_transform → load_to_duckdb → dbt_seed → dbt_run → dbt_test → send_pipeline_summary`.
+
+**Via CLI (for a specific past date):**
 ```bash
+docker compose ps   # verify scheduler container name
 docker exec -it docker-airflow-scheduler-1 \
   airflow dags trigger nsei_daily_pipeline -e 2025-04-24
+```
+
+**Historical date-range backfill (idempotent — safe to re-run any range):**
+```bash
+docker exec -it docker-airflow-scheduler-1 \
+  airflow dags backfill nsei_daily_pipeline \
+  --start-date 2025-01-01 \
+  --end-date 2025-04-01
 ```
 
 ---
 
 ## 11. Warehouse Queries & Inspection
 
-Query DuckDB directly inside the scheduler container:
+Query raw, staging, and mart layers in DuckDB directly inside the scheduler container:
 
 ```bash
 docker exec -it docker-airflow-scheduler-1 python3 -c "
 import duckdb
 con = duckdb.connect('/opt/warehouse/nsei.duckdb')
 
-print('--- ML Feature Store Mart Sample ---')
+print('--- Raw & Staging Samples ---')
+print(con.execute('SELECT * FROM raw.nsei_daily LIMIT 5').df())
+print(con.execute('SELECT * FROM main_staging.stg_nsei_daily LIMIT 5').df())
+
+print('\n--- ML Feature Store Mart Sample ---')
 print(con.execute('''
     SELECT symbol, trade_date, vol_regime, sharpe_20d, drawdown_from_20d_high
     FROM main_marts.mart_nsei_rolling_metrics
@@ -365,14 +388,20 @@ docker exec -it docker-localstack-1 \
 
 ---
 
-## 12. Deployment
+## 12. Deployment & Troubleshooting
 
 - **Infrastructure Teardown**:
   ```bash
   cd docker
   docker compose down      # Preserves database state and S3 data
-  docker compose down -v   # Complete clean wipe
+  docker compose down -v   # Complete clean wipe (deletes all volumes)
   ```
+- **Troubleshooting Runbook**:
+  - **`airflow-init` keeps restarting**: Inspect `docker compose logs airflow-init` (typically a network timeout during package fetch; increase `--timeout 120` on pip install if rebuilding on a slow connection).
+  - **`spark_transform` fails with `spark-submit not found`**: Check `docker exec docker-airflow-scheduler-1 which spark-submit`; rebuild image or run `pip install pyspark` inside the container.
+  - **`load_to_duckdb` fails with S3 read error**: Confirm `nsei_pipeline_dag.py` sets `SET s3_endpoint='localstack:4566'; SET s3_use_ssl=false;` so DuckDB `httpfs` targets LocalStack rather than AWS.
+  - **`dbt_run` fails with `profile not found`**: Verify `./dbt_project/profiles.yml` is mounted at `/opt/dbt/profiles.yml` (`docker exec docker-airflow-scheduler-1 cat /opt/dbt/profiles.yml`).
+  - **`mart_sector_performance` fails with `seed_symbol_metadata not found`**: Seed dimension metadata explicitly via `docker exec -it docker-airflow-scheduler-1 bash -c "cd /opt/nsei_pipeline/dbt_project && dbt seed --profiles-dir /opt/dbt"`.
 - **Cloud Migration**: Replace LocalStack with AWS S3, PySpark with AWS EMR Serverless, and DuckDB with Snowflake or Amazon Redshift.
 
 ---
