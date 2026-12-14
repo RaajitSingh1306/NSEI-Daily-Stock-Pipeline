@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: mart_nsei_rolling_metrics
+    description: "Rolling 5/10/20-day price, volatility, momentum, drawdown, and Sharpe feature mart"
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - symbol
+            - trade_date
+    columns:
+      - name: symbol
+        tests:
+          - not_null
+          - relationships:
+              to: ref('seed_symbol_metadata')
+              field: symbol
+      - name: trade_date
+        tests: [not_null]
+      - name: close_price
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "> 0"
+      - name: typical_price
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "> 0"
+      - name: drawdown_from_20d_high
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "<= 0.0001"
+      - name: vol_regime
+        tests:
+          - accepted_values:
+              values: ['low_vol', 'medium_vol', 'high_vol']
+              config:
+                where: "vol_regime is not null"
+      - name: trend_label
+        tests:
+          - accepted_values:
+              values: ['uptrend', 'downtrend', 'sideways']
+              config:
+                where: "trend_label is not null"
+
+  - name: mart_sector_performance
+    description: "Daily cross-sectional sector return, volatility, breadth, and momentum rank"
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns:
+            - trade_date
+            - sector
+    columns:
+      - name: trade_date
+        tests: [not_null]
+      - name: sector
+        tests: [not_null]
+      - name: num_stocks
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: ">= 1"
+      - name: breadth_pct
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: ">= 0 and breadth_pct <= 100"

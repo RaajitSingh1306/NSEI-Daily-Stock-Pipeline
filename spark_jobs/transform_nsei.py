@@ -21,6 +21,7 @@ Run:
 
 import argparse
 import logging
+import os
 from datetime import datetime, timedelta
 
 from pyspark.sql import SparkSession, Window
@@ -32,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 
 def get_spark(s3_endpoint: str = "http://localstack:4566") -> SparkSession:
+    access_key = os.environ.get("AWS_ACCESS_KEY_ID", "test")
+    secret_key = os.environ.get("AWS_SECRET_ACCESS_KEY", "test")
     return (
         SparkSession.builder
         .appName("nsei_daily_transform")
@@ -39,8 +42,8 @@ def get_spark(s3_endpoint: str = "http://localstack:4566") -> SparkSession:
         .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
         .config("spark.sql.parquet.compression.codec", "snappy")
         .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
-        .config("spark.hadoop.fs.s3a.access.key", "test")
-        .config("spark.hadoop.fs.s3a.secret.key", "test")
+        .config("spark.hadoop.fs.s3a.access.key", access_key)
+        .config("spark.hadoop.fs.s3a.secret.key", secret_key)
         .config("spark.hadoop.fs.s3a.endpoint", s3_endpoint)
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
@@ -86,7 +89,7 @@ def transform(spark: SparkSession, input_path: str, output_path: str, run_date: 
     if "date" in raw.columns:
         raw = raw.withColumnRenamed("date", "trade_date")
 
-    # ── Cast ──────────────────────────────────────────────────────────────────
+    # ── Cast & persist to avoid re-scanning S3 across quarantine + transform ──
     raw = (
         raw
         .withColumn("trade_date", F.to_date("trade_date"))
@@ -95,6 +98,7 @@ def transform(spark: SparkSession, input_path: str, output_path: str, run_date: 
         .withColumn("low",        F.col("low").cast(DoubleType()))
         .withColumn("close",      F.col("close").cast(DoubleType()))
         .withColumn("volume",     F.col("volume").cast(LongType()))
+        .persist()
     )
 
     # ── Quarantine bad rows ───────────────────────────────────────────────────
@@ -164,19 +168,22 @@ def transform(spark: SparkSession, input_path: str, output_path: str, run_date: 
         "is_green",
         "ingested_at",
         "processed_at",
-    )
+    ).persist()
 
-    # ── Write processed Parquet ───────────────────────────────────────────────
-    (
-        output
-        .repartition("symbol")
-        .write
-        .partitionBy("symbol")
-        .mode("overwrite")
-        .parquet(f"{output_path}/date={run_date}")
-    )
+    try:
+        (
+            output
+            .repartition("symbol")
+            .write
+            .partitionBy("symbol")
+            .mode("overwrite")
+            .parquet(f"{output_path}/date={run_date}")
+        )
+        count = output.count()
+    finally:
+        output.unpersist()
+        raw.unpersist()
 
-    count = output.count()
     logger.info("Wrote %d rows → %s/date=%s", count, output_path, run_date)
     return count
 

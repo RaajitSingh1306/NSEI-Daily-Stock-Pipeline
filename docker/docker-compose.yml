@@ -19,14 +19,14 @@ x-airflow-common: &airflow-common
     AIRFLOW_VAR_NSEI_S3_BUCKET: nsei-datalake
     AIRFLOW_VAR_DUCKDB_PATH: /opt/warehouse/nsei.duckdb
     AIRFLOW_VAR_SPARK_MASTER: "local[*]"
-    AIRFLOW_VAR_NSEI_SYMBOLS: "RELIANCE,TCS,INFY,HDFCBANK,ICICIBANK,SBIN,BAJFINANCE,LT,HINDUNILVR,KOTAKBANK"
+    AIRFLOW_VAR_NSEI_SYMBOLS: "RELIANCE,TCS,HDFCBANK,INFY,ICICIBANK,SBIN,BAJFINANCE,LT,HINDUNILVR,KOTAKBANK,AXISBANK,BHARTIARTL,ITC,MARUTI,TITAN,SUNPHARMA,ULTRACEMCO,WIPRO,HCLTECH,TECHM,ONGC,NTPC,POWERGRID,COALINDIA,BAJAJFINSV,NESTLEIND,JSWSTEEL,EICHERMOT,ADANIENT,ASIANPAINT"
     PYTHONPATH: /opt/nsei_pipeline
   volumes: &airflow-vols
     - ../dags:/opt/airflow/dags
     - ../spark_jobs:/opt/nsei_pipeline/spark_jobs
     - ../dbt_project:/opt/nsei_pipeline/dbt_project
     - ../dbt_project/profiles.yml:/opt/dbt/profiles.yml
-    - warehouse_vol:/opt/warehouse
+    - ../warehouse:/opt/warehouse
     - ../logs:/opt/airflow/logs
   depends_on:
     postgres:
@@ -124,4 +124,3 @@ services:
 
 volumes:
   postgres_vol:
-  warehouse_vol:

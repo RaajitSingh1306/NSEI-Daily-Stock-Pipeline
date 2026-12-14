@@ -1,9 +1,20 @@
 *.png
+!notebooks/rolling_vol_demo.png
 logs/
+data/
 __pycache__/
+*.py[cod]
 *.log
 dbt_packages/
+dbt_project/.user.yml
 target/
-logs/
+.venv/
+venv/
+.env
+!.env.example
+.pytest_cache/
+.DS_Store
+Thumbs.db
 
-warehouse/
+warehouse/*
+!warehouse/nsei.duckdb

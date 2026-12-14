@@ -3,9 +3,9 @@ nsei_pipeline:
   outputs:
     dev:
       type: duckdb
-      path: /opt/warehouse/nsei.duckdb
+      path: "{{ env_var('NSEI_DB', '/opt/warehouse/nsei.duckdb') }}"
       threads: 4
     prod:
       type: duckdb
-      path: /opt/warehouse/nsei.duckdb
+      path: "{{ env_var('NSEI_DB', '/opt/warehouse/nsei.duckdb') }}"
       threads: 8

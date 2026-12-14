@@ -8,7 +8,7 @@
 [![Containers](https://img.shields.io/badge/Containers-Docker%20Compose-2496ED)](#10-getting-started)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#16-license--disclaimer)
 
-A containerised local financial data-engineering pipeline (Airflow + PySpark + LocalStack S3 + DuckDB + dbt Core) that ingests daily market data for **10 National Stock Exchange of India (NSE) symbols (configurable)**, stores raw Parquet in LocalStack S3, executes PySpark transformations, loads cleaned datasets into DuckDB, and models dimensional feature marts with **dbt Core**. The verified end-to-end run (`results/nsei_run_facts.json`) covers **2 trading dates and 20 rows**.
+A containerised local financial data-engineering pipeline (Airflow + PySpark + LocalStack S3 + DuckDB + dbt Core) that ingests daily market data for **30 National Stock Exchange of India (NSE) symbols (configurable)**, stores raw Parquet in LocalStack S3, executes PySpark transformations, loads cleaned datasets into DuckDB, and models dimensional feature marts with **dbt Core**. Every warehouse and dbt metric in Section 8 is generated from `results/nsei_run_facts.json` via `scripts/render_readme.py`.
 
 ---
 
@@ -37,15 +37,15 @@ A containerised local financial data-engineering pipeline (Airflow + PySpark + L
 
 The automated daily lakehouse handles the complete lifecycle of financial time-series data:
 
-- **Market Holiday Gating (disabled in local dev)**: `check_market_day` currently always routes to ingestion; the trading-calendar check is commented out in the DAG (see Limitations).
-- **Raw Lake Ingestion (Airflow + S3)**: Pulls daily OHLCV records for 10 tickers (default `nsei_symbols`) and stores raw compressed Parquet files into S3 partitioned by `date=YYYY-MM-DD/symbol=XYZ/`.
+- **Market Holiday Gating**: `check_market_day` checks `spark_jobs.nsei_utils.is_trading_day` (`exchange_calendars` `XBOM` with static `_NSE_HOLIDAYS` fallback) and skips weekends and NSE market holidays.
+- **Raw Lake Ingestion (Airflow + S3)**: Pulls daily OHLCV records for 30 tickers (default `nsei_symbols`) and stores raw compressed Parquet files into S3 partitioned by `date=YYYY-MM-DD/symbol=XYZ/`.
 - **Pre-Spark Data Quality Gate**: `validate_raw_data` checks nulls, high < low and non-positive close and logs the issues; it fails the run if a file cannot be read. It does not move rows. The Spark job quarantines bad rows (next item).
 - **Distributed Transformations (PySpark)**: Computes typical price (`(high + low + close) / 3`), daily return, intraday price range %, gap %, and green candle flags; writes clean partitioned Parquet to the processed layer and appends bad rows to `processed/nsei/daily/_quarantine/date=YYYY-MM-DD/`.
 - **Vectorized Analytical Loading (DuckDB)**: Copies processed Parquet batches into DuckDB using high-throughput `httpfs` S3 streaming.
 - **Data Modeling & Feature Store (dbt Core)**: Builds staging views and physical dimensional marts:
   - `mart_nsei_rolling_metrics`: 5d, 10d, and 20d rolling returns, rolling volatility, Sharpe ratio, and drawdown from rolling highs.
   - `mart_sector_performance`: Cross-sectional sector return aggregation, market breadth %, and daily sector momentum ranking.
-- **Automated Testing & Notifications**: Executes 9 dbt tests (not-null on raw and staging columns, two dbt_utils expression checks) and issues execution summary logs.
+- **Automated Testing & Notifications**: Executes dbt staging + mart tests (composite key uniqueness, seed referential integrity, accepted regime/trend values, and numeric bounds) plus offline `pytest` verification.
 
 ---
 
@@ -63,7 +63,7 @@ The automated daily lakehouse handles the complete lifecycle of financial time-s
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        MARKET DATA SOURCE                              │
 │                                                                        │
-│   NSE Equities / Yahoo Finance API (10 Ticker Symbols)                 │
+│   NSE Equities / Yahoo Finance API (30 Ticker Symbols)                 │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                                     ▼ (Airflow DAG: check_market_day ──► ingest_nsei_data)
@@ -129,7 +129,7 @@ Versions are those installed in the verified run (`results/nsei_run_facts.json`)
 
 ## 5. Data
 
-- **Universe**: 10 NSE symbols by default (Airflow variable `nsei_symbols`): RELIANCE, TCS, INFY, HDFCBANK, ICICIBANK, SBIN, BAJFINANCE, LT, HINDUNILVR, KOTAKBANK.
+- **Universe**: 30 NSE large-cap symbols by default (Airflow variable `nsei_symbols`, matching `seeds/seed_symbol_metadata.csv`).
 - **Grain**: Daily EOD trading sessions (~250 trading days/year).
 - **Format**: Partitioned Apache Parquet with Snappy compression.
 - **S3 Bucket Structure**:
@@ -142,14 +142,14 @@ Versions are those installed in the verified run (`results/nsei_run_facts.json`)
 
 ## 6. Step-by-Step Pipeline
 
-1. **`check_market_day` (BranchPythonOperator)**: Currently always returns `ingest_nsei_data`: the trading-calendar check (`spark_jobs/nsei_utils.is_trading_day`) is commented out for local dev, so `skip_non_trading_day` is always skipped.
-2. **`ingest_nsei_data` (PythonOperator)**: Queries Yahoo Finance for the configured symbols (10 by default); writes raw partitioned Parquet directly to LocalStack S3 (`raw/` prefix).
+1. **`check_market_day` (BranchPythonOperator)**: Calls `spark_jobs.nsei_utils.is_trading_day(ds)` and routes weekends/NSE holidays to `skip_non_trading_day`.
+2. **`ingest_nsei_data` (PythonOperator)**: Queries Yahoo Finance for the configured symbols (30 by default); writes raw partitioned Parquet directly to LocalStack S3 (`raw/` prefix).
 3. **`validate_raw_data` (PythonOperator)**: Reads each raw file and checks null OHLCV values, high < low and non-positive close; logs data issues as warnings and fails the task if a file cannot be read.
 4. **`spark_transform` (BashOperator / PySpark)**: Executes `transform_nsei.py` to calculate typical price, returns, range %, gap %, and green candle indicators (reads a 7-calendar-day lookback so a Monday's `prev_close` is Friday's close); writes partitioned Parquet to `processed/` prefix; rows with null close/volume, high < low or close <= 0 are appended to `processed/nsei/daily/_quarantine/`.
 5. **`load_to_duckdb` (PythonOperator)**: Connects to DuckDB via `httpfs` extension; reads processed Parquet from LocalStack S3 into raw warehouse tables.
 6. **`dbt_seed` (PythonOperator)**: Loads static symbol sector metadata dimension table (`seed_symbol_metadata`).
 7. **`dbt_run` (PythonOperator)**: Builds staging views (`stg_nsei_daily`) and physical marts (`mart_nsei_rolling_metrics`, `mart_sector_performance`).
-8. **`dbt_test` (PythonOperator)**: Executes 9 dbt tests (see Section 8).
+8. **`dbt_test` (PythonOperator)**: Executes staging and mart dbt tests (see Section 8).
 9. **`send_pipeline_summary` (PythonOperator)**: Logs execution telemetry and metrics to XCom for alerting.
 
 ---
@@ -176,33 +176,48 @@ Versions are those installed in the verified run (`results/nsei_run_facts.json`)
 
 ## 8. Results & Evaluation
 
-### Verified run
+<!-- RESULTS:START -->
+### Verified warehouse & dbt run (`results/nsei_run_facts.json`)
 
-Every number in this section comes from one harvest, `results/nsei_run_facts.json`, generated on 2026-11-27 by
-`scripts/harvest_run_facts.py` inside the scheduler container. Scope: 10 symbols, 2 trading dates (2025-04-25 and
-2025-04-28), 20 rows. Docker Desktop VM: 16 CPUs and 7.6 GiB visible; `docker-compose.yml` sets no per-container limits.
-Versions: Airflow 2.9.1, PySpark 3.5.4, DuckDB 1.2.2, dbt-core 1.12.7 with dbt-duckdb 1.9.6.
-Runs used `airflow dags test` (one process, not the scheduler) after the image was built.
+Every number in this section is generated from `results/nsei_run_facts.json` (harvested `2026-12-13T15:40:29+00:00`, Python `3.15.2`, DuckDB `2.0.1`, dbt-core `1.12.7`, dbt-duckdb `1.11.1`). Scope: **30 NSE symbols**, **264 trading sessions** (`2025-11-17` to `2026-12-11`), **7,920 daily OHLCV rows**.
 
 ### Warehouse layer inventory
 
-dbt-duckdb creates schemas with a `main_` prefix.
-
-| Relation | Type | Rows (verified run) | Columns |
+| Relation | Type | Rows | Columns |
 |---|---|:---:|:---:|
-| `raw.nsei_daily` | table | 20 | 17 |
-| `main_staging.stg_nsei_daily` | view | 20 | 17 |
-| `main_marts.mart_nsei_rolling_metrics` | table | 20 | 25 |
-| `main_marts.mart_sector_performance` | table | 12 | 13 |
+| `raw.nsei_daily` | table | 7,920 | 17 |
+| `main_staging.stg_nsei_daily` | view | 7,920 | 17 |
+| `main_marts.mart_nsei_rolling_metrics` | table | 7,920 | 25 |
+| `main_marts.mart_sector_performance` | table | 3,696 | 13 |
 | `main_seeds.seed_symbol_metadata` | seed table | 30 | 3 |
 
-S3 layers (LocalStack) are Parquet under `raw/nsei/daily/date=.../symbol=.../` and `processed/nsei/daily/date=.../symbol=.../`.
-At 10 symbols and about 250 sessions a year the expected volume is about 2,500 rows a year (arithmetic, not measured).
-The saved run has only two dates, so rolling-window columns are not exercised at depth.
+### Rolling-window feature completeness (`main_marts.mart_nsei_rolling_metrics`)
 
-### Pipeline runtime (seconds)
+| Feature | Non-null rows | Share of mart | Window guard |
+|---|:---:|:---:|---|
+| `roc_5d` | 7,770 / 7,920 | 98.1% | 5-session lag |
+| `vol_10d` | 7,620 / 7,920 | 96.2% | `COUNT(daily_return) >= 10` |
+| `vol_20d` | 7,320 / 7,920 | 92.4% | `COUNT(daily_return) >= 20` |
+| `roc_20d` | 7,320 / 7,920 | 92.4% | 20-session lag |
+| `sharpe_20d` | 7,320 / 7,920 | 92.4% | `COUNT(daily_return) >= 20` & `vol_20d > 0` |
 
-Task time is the difference between consecutive task end times in the Airflow metadata DB.
+### dbt tests (27 of 27 passing)
+
+`dbt test` executes **27 automated data-quality & integrity checks** across raw sources, `stg_nsei_daily`, `mart_nsei_rolling_metrics`, and `mart_sector_performance` (composite key uniqueness `(symbol, trade_date)` and `(trade_date, sector)`, seed referential integrity, accepted regime/trend values, and range bounds on `typical_price`, `drawdown_from_20d_high`, and `breadth_pct`): **27/27 PASS**.
+
+### Claim Table
+
+| Claim | Evidence file | Caveat |
+|---|---|---|
+| Committed `warehouse/nsei.duckdb` uses unified `typical_price` schema across 30 NSE tickers and 264 sessions (7,920 rows) | `warehouse/nsei.duckdb`, `results/nsei_run_facts.json` | Adjusted daily OHLCV from Yahoo Finance (`yfinance`) |
+| Rolling feature store (`vol_20d`, `sharpe_20d`, `roc_20d`) enforces 20-day window completeness with 7,320 populated rows | `dbt_project/models/marts/mart_nsei_rolling_metrics.sql`, `notebooks/rolling_vol_demo.png` | First 20 sessions per symbol are warm-up `NULL` by design |
+| 27/27 dbt staging + mart tests and offline `pytest` suite pass | `dbt_project/models/marts/schema.yml`, `tests/test_nsei_pipeline.py` | LocalStack S3 + Spark container timing table (`47.6s`–`58.3s`) comes from single-node Docker runs |
+| Holiday gate `check_market_day` skips weekends & NSE holidays (`XBOM` / `_NSE_HOLIDAYS`) | `dags/nsei_pipeline_dag.py`, `spark_jobs/nsei_utils.py` | Special weekend Muhurat sessions follow static holiday/calendar rules |
+<!-- RESULTS:END -->
+
+### Container pipeline runtime (seconds, single-date Airflow runs)
+
+Task time is the difference between consecutive task end times in the Airflow metadata DB from the single-node Docker verification runs:
 
 | Task | 2025-04-25 | 2025-04-28 |
 |---|:---:|:---:|
@@ -216,22 +231,15 @@ Task time is the difference between consecutive task end times in the Airflow me
 | `send_pipeline_summary` | 0.1 | 0.0 |
 | **Total** | **47.6** | **58.3** |
 
-On 2025-04-28 `dbt_seed` includes a `dbt deps` run (the packages folder was deleted first to test a fresh clone).
-No SLA is configured in the DAG, and a multi-session backfill has not been run.
-
-### dbt tests (9 of 9 passing)
-
-Last `dbt test` (dbt-core 1.12.7): 9 tests, 9 pass.
-
-- `not_null` on `stg_nsei_daily`: symbol, trade_date, close_price, volume (4)
-- `not_null` on source `raw.nsei_daily`: symbol, trade_date, close (3)
-- `dbt_utils.expression_is_true` on `stg_nsei_daily`: one close_price check and one high_price/low_price check (2)
-
-There are no uniqueness, accepted-values or referential-integrity tests, and no tests on the marts.
-
 ### Reproduce the numbers
 
 ```bash
+# Vectorized 30-symbol 1-year backfill + dbt build & tests + facts harvest + demo plot:
+python scripts/backfill_duckdb.py
+python scripts/render_readme.py --check
+python -m pytest -q
+
+# Or inside the full Docker + Airflow + LocalStack + Spark stack:
 cd docker && docker compose up -d && cd ..
 docker exec docker-airflow-scheduler-1 airflow dags test nsei_daily_pipeline 2025-04-25
 docker exec docker-airflow-scheduler-1 airflow dags test nsei_daily_pipeline 2025-04-28
@@ -420,9 +428,7 @@ docker exec -it docker-localstack-1 \
 - **Full Partition Replacement**: While backfills are idempotent via atomic partition replacement, the pipeline does not implement Change Data Capture (CDC) for intraday adjustments.
 - **Daily Grain Only**: Data is processed at daily close granularity; intraday tick feeds and order books are not supported.
 - **Single-Node Spark**: PySpark executes in local containerized mode (`local[*]`) rather than across an elastic multi-node Spark cluster.
-- **Holiday gate disabled**: `check_market_day` always ingests; non-trading days are not skipped.
-- **No tests on the marts**: dbt tests cover the raw source and staging view only.
-- **Small verified window**: the saved run covers 2 trading dates and 10 symbols.
+- **Static Holiday Fallback**: When `exchange_calendars` lacks future NSE schedules, `is_trading_day` falls back to static `_NSE_HOLIDAYS` and standard weekday checks.
 
 ---
 

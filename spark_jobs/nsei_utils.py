@@ -1,9 +1,10 @@
 """
-nsei_utils.py — shared utilities for the NSEI pipeline.
+nsei_utils.py — shared trading-calendar utilities for the NSEI pipeline.
+Uses exchange_calendars (XBOM) when installed, with deterministic fallback to
+the built-in NSE holiday table + weekend check.
 """
 
 from datetime import date
-
 
 _NSE_HOLIDAYS: set[str] = {
     # 2024
@@ -22,10 +23,32 @@ _NSE_HOLIDAYS: set[str] = {
     "2026-10-19", "2026-11-04", "2026-12-25",
 }
 
+_XBOM_CAL = None
+_XBOM_CHECKED = False
+
+
+def _get_xbom_calendar():
+    global _XBOM_CAL, _XBOM_CHECKED
+    if not _XBOM_CHECKED:
+        _XBOM_CHECKED = True
+        try:
+            import exchange_calendars as xcals
+            _XBOM_CAL = xcals.get_calendar("XBOM")
+        except Exception:
+            _XBOM_CAL = None
+    return _XBOM_CAL
+
 
 def is_trading_day(ds: str) -> bool:
-    """Return True if ds (YYYY-MM-DD) is an NSE equity trading day."""
+    """Return True if ds (YYYY-MM-DD) is an NSE/BSE equity trading session."""
     d = date.fromisoformat(ds)
     if d.weekday() >= 5:
         return False
+    cal = _get_xbom_calendar()
+    if cal is not None:
+        try:
+            if cal.first_session.date() <= d <= cal.last_session.date():
+                return bool(cal.is_session(ds))
+        except Exception:
+            pass
     return ds not in _NSE_HOLIDAYS

@@ -9,6 +9,8 @@ Usage:
 """
 import duckdb
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from pathlib import Path
 
@@ -36,14 +38,19 @@ def main():
     print(sector)
 
     # Plot rolling vol for top 3 symbols
-    for sym in df["symbol"].unique()[:3]:
-        sub = df[df["symbol"] == sym].sort_values("trade_date")
-        plt.plot(sub["trade_date"], sub["vol_20d"], label=sym)
-    plt.title("20-Day Rolling Volatility — NSEI Top Symbols")
+    plt.figure(figsize=(10, 5))
+    for sym in sorted(df["symbol"].unique())[:3]:
+        sub = df[df["symbol"] == sym].dropna(subset=["vol_20d"]).sort_values("trade_date")
+        if not sub.empty:
+            plt.plot(sub["trade_date"], sub["vol_20d"] * (252 ** 0.5) * 100, label=sym)
+    plt.title("20-Day Annualised Rolling Volatility (%) — NSEI Top Symbols")
+    plt.ylabel("Annualised Volatility (%)")
     plt.legend()
+    plt.grid(True, alpha=0.25)
     plt.tight_layout()
     plt.savefig("notebooks/rolling_vol_demo.png", dpi=150)
-    print("\nSaved → notebooks/rolling_vol_demo.png")
+    plt.close()
+    print("\nSaved -> notebooks/rolling_vol_demo.png")
 
 if __name__ == "__main__":
     main()

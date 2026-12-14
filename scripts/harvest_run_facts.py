@@ -50,6 +50,21 @@ def _():
     res["raw_nsei_daily"] = {"symbols": r[0], "first_date": str(r[1]), "last_date": str(r[2]), "dates": r[3]}
     res["raw_rows_per_date"] = {str(d): [n, p] for d, n, p in con.execute(
         "select trade_date, count(*), count(prev_close) from raw.nsei_daily group by 1 order by 1").fetchall()}
+    try:
+        m = con.execute(
+            "select count(*), count(vol_10d), count(vol_20d), count(roc_5d), count(roc_20d), count(sharpe_20d) "
+            "from main_marts.mart_nsei_rolling_metrics"
+        ).fetchone()
+        res["mart_rolling_completeness"] = {
+            "total_rows": m[0],
+            "vol_10d_non_null": m[1],
+            "vol_20d_non_null": m[2],
+            "roc_5d_non_null": m[3],
+            "roc_20d_non_null": m[4],
+            "sharpe_20d_non_null": m[5],
+        }
+    except Exception:
+        pass
     return res
 
 @section("dbt_last_invocation")
