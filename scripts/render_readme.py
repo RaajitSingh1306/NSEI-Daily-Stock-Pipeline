@@ -1,8 +1,8 @@
-"""Regenerate and check NSEI Daily Stock Pipeline ReadMe.md from results/nsei_run_facts.json.
+"""Regenerate and check NSEI Daily Stock Pipeline README.md from results/nsei_run_facts.json.
 
 Usage:
-    python scripts/render_readme.py          # update ReadMe.md
-    python scripts/render_readme.py --check  # exit 1 if ReadMe.md differs from nsei_run_facts.json
+    python scripts/render_readme.py          # update README.md
+    python scripts/render_readme.py --check  # exit 1 if README.md differs from nsei_run_facts.json
 """
 import json
 import sys
@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FACTS_PATH = ROOT / "results" / "nsei_run_facts.json"
-README_PATH = ROOT / "ReadMe.md"
+README_PATH = ROOT / "README.md"
 START = "<!-- RESULTS:START -->"
 END = "<!-- RESULTS:END -->"
 
@@ -78,7 +78,7 @@ def main() -> int:
     facts = json.loads(FACTS_PATH.read_text(encoding="utf-8"))
     raw = README_PATH.read_text(encoding="utf-8")
     if START not in raw or END not in raw:
-        print("ERROR: ReadMe.md missing RESULTS markers.")
+        print("ERROR: README.md missing RESULTS markers.")
         return 1
     block = build_block(facts)
     head, rest = raw.split(START, 1)
@@ -86,12 +86,12 @@ def main() -> int:
     expected = head + START + "\n" + block + END + tail
     if "--check" in sys.argv:
         if raw != expected:
-            print("FAIL: ReadMe.md out of sync with results/nsei_run_facts.json. Run `python scripts/render_readme.py`.")
+            print("FAIL: README.md out of sync with results/nsei_run_facts.json. Run `python scripts/render_readme.py`.")
             return 1
-        print("PASS: NSEI ReadMe.md matches results/nsei_run_facts.json.")
+        print("PASS: NSEI README.md matches results/nsei_run_facts.json.")
         return 0
     README_PATH.write_text(expected, encoding="utf-8", newline="\n")
-    print("Updated ReadMe.md from results/nsei_run_facts.json")
+    print("Updated README.md from results/nsei_run_facts.json")
     return 0
 
 

@@ -25,7 +25,7 @@ A containerised local financial data-engineering pipeline (Airflow + PySpark + L
 - [9. Project Structure](#9-project-structure)
 - [10. Getting Started](#10-getting-started)
 - [11. Warehouse Queries & Inspection](#11-warehouse-queries--inspection)
-- [12. Deployment](#12-deployment)
+- [12. Deployment & Troubleshooting](#12-deployment--troubleshooting)
 - [13. Connected Portfolio Projects](#13-connected-portfolio-projects)
 - [14. Limitations & Known Issues](#14-limitations--known-issues)
 - [15. Roadmap / Future Expansion](#15-roadmap--future-expansion)
@@ -123,7 +123,7 @@ The automated daily lakehouse handles the complete lifecycle of financial time-s
 | **boto3** | `1.43.117` | S3 client SDK | Object creation and bucket management (raw landing writes) |
 | **pyarrow** | `14.0.2` | Parquet serialization | High-speed columnar serialization with Snappy compression |
 
-Versions are those installed in the verified run (`results/nsei_run_facts.json`). `docker/Dockerfile.airflow` pins pyspark 3.5.4, dbt-duckdb 1.9.6 and duckdb 1.2.2; the others float.
+The table lists the pinned runtime versions in `requirements.txt` (with `docker/Dockerfile.airflow` pinning `pyspark==3.5.4`, `dbt-duckdb==1.9.6`, and `duckdb==1.2.2`). The host backfill environment recorded in `results/nsei_run_facts.json` ran on Python `3.15.2` with DuckDB `2.0.1` and `dbt-duckdb` `1.11.1`.
 
 ---
 
@@ -231,6 +231,16 @@ Task time is the difference between consecutive task end times in the Airflow me
 | `send_pipeline_summary` | 0.1 | 0.0 |
 | **Total** | **47.6** | **58.3** |
 
+### Verify & Test (Offline CI)
+
+GitHub Actions CI (`.github/workflows/ci.yml`) and `fresh_clone_test.sh` run the 4 offline unit & warehouse-integrity tests in `tests/test_nsei_pipeline.py` (holiday gate, feature transform + quarantine, committed DuckDB schema/marts, and `results/nsei_run_facts.json` sync):
+
+```bash
+pip install -r requirements.txt pytest
+python scripts/render_readme.py --check
+python -m pytest -q
+```
+
 ### Reproduce the numbers
 
 ```bash
@@ -251,31 +261,49 @@ docker exec -i docker-airflow-scheduler-1 python - < scripts/harvest_run_facts.p
 ## 9. Project Structure
 
 ```text
-NSEI Daily Stock Pipeline/
+NSEI-Daily-Stock-Pipeline/
+├── .github/workflows/
+│   └── ci.yml                       # Offline verification & pytest CI
 ├── dags/
-│   └── nsei_pipeline_dag.py        # Master Airflow orchestration DAG
+│   └── nsei_pipeline_dag.py         # Master Airflow orchestration DAG
 ├── spark_jobs/
-│   ├── transform_nsei.py           # PySpark distributed ETL job
-│   └── nsei_utils.py               # Shared trading calendar & schema validator
+│   ├── transform_nsei.py            # PySpark distributed ETL job
+│   └── nsei_utils.py                # Shared trading calendar & schema validator
 ├── dbt_project/
-│   ├── dbt_project.yml             # dbt project configuration
-│   ├── profiles.yml                # DuckDB connection profile
+│   ├── dbt_project.yml              # dbt project configuration
+│   ├── profiles.yml                 # DuckDB connection profile
+│   ├── packages.yml                 # dbt_utils dependency declaration
 │   ├── seeds/
 │   │   └── seed_symbol_metadata.csv # Symbol sector & industry mappings
 │   └── models/
 │       ├── staging/
-│       │   ├── stg_nsei_daily.sql  # Staging view on raw DuckDB table
-│       │   └── schema.yml          # Staging tests & documentation
+│       │   ├── stg_nsei_daily.sql   # Staging view on raw DuckDB table
+│       │   └── schema.yml           # Staging tests & documentation
 │       └── marts/
 │           ├── mart_nsei_rolling_metrics.sql # Rolling features & Sharpe
-│           └── mart_sector_performance.sql   # Sector breadth & rank
+│           ├── mart_sector_performance.sql   # Sector breadth & rank
+│           └── schema.yml           # Mart tests & documentation
 ├── docker/
-│   ├── docker-compose.yml          # Multi-container orchestration
-│   └── localstack_init.sh          # S3 bucket creation script
+│   ├── Dockerfile.airflow           # Custom Airflow + Java 17 + Spark image
+│   ├── docker-compose.yml           # Multi-container orchestration
+│   └── localstack_init.sh           # S3 bucket creation script
+├── scripts/
+│   ├── backfill_duckdb.py           # Vectorized host backfill + dbt runner
+│   ├── harvest_run_facts.py         # Harvests DuckDB & dbt facts to JSON
+│   └── render_readme.py             # Syncs/checks README.md against facts
+├── tests/
+│   └── test_nsei_pipeline.py        # 4 offline pytest checks
+├── results/
+│   └── nsei_run_facts.json          # Harvested warehouse & dbt metrics
+├── warehouse/
+│   └── nsei.duckdb                  # Committed DuckDB analytical warehouse
 ├── notebooks/
-│   └── demo.py                     # DuckDB querying demo script
-├── requirements.txt                # Local development dependencies
-└── ReadMe.md                       # Project documentation
+│   ├── demo.py                      # DuckDB querying demo script
+│   └── rolling_vol_demo.png         # Generated rolling volatility plot
+├── fresh_clone_test.sh              # Clean-clone verification script
+├── requirements.txt                 # Pinned pipeline dependencies
+├── LICENSE                          # MIT License
+└── README.md                        # Project documentation
 ```
 
 ---
@@ -294,7 +322,7 @@ From the project root, create host volume folders (mounted in `docker-compose.ym
 ```bash
 git clone https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline.git
 cd NSEI-Daily-Stock-Pipeline
-mkdir -p logs data
+mkdir -p logs
 ```
 
 ### Step 2: Start the Docker Stack
@@ -385,7 +413,7 @@ print(con.execute('''
 "
 ```
 
-To run `notebooks/demo.py` on the host, copy the database out of the volume first (`docker cp docker-airflow-scheduler-1:/opt/warehouse/nsei.duckdb warehouse/nsei.duckdb`); it needs duckdb, pandas and matplotlib on the host.
+To run `notebooks/demo.py` on the host, run `python notebooks/demo.py` against the mounted `warehouse/nsei.duckdb` (requires `duckdb`, `pandas`, and `matplotlib` on the host).
 
 Inspect objects in LocalStack S3:
 
@@ -436,7 +464,7 @@ docker exec -it docker-localstack-1 \
 
 - [ ] **Direct Exchange API Ingestion**: Integrate Zerodha Kite Connect or NSE official data feeds for authoritative exchange tick/EOD files.
 - [ ] **Cloud Terraform IaC**: Add Terraform scripts for automated cloud provisioning (EMR Serverless, S3, RDS Postgres for Airflow metastore).
-- [ ] **CI/CD Data Testing Gate**: Automate dbt test and Great Expectations validation within GitHub Actions CI.
+- [ ] **CI/CD Data Testing Gate**: Extend `.github/workflows/ci.yml` (which currently runs `render_readme.py --check` and the 4 offline `pytest` checks) to also execute live `dbt test` and Great Expectations validation.
 - [ ] **Intraday 5-Minute Mart**: Introduce intraday interval aggregation models for real-time volatility tracking during active trading hours.
 - [ ] **Automated Backfill Sensor**: Add an Airflow sensor to automatically detect missing historical partitions and trigger self-healing backfills.
 
@@ -445,7 +473,7 @@ docker exec -it docker-localstack-1 \
 ## 16. License & Disclaimer
 
 ### License
-This project is licensed under the [MIT License](https://opensource.org/licenses/MIT).
+This project is licensed under the [MIT License](LICENSE).
 
 ### Disclaimer
 This system is built for data engineering research and financial feature store demonstration. It does not constitute investment advice.
