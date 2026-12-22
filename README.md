@@ -12,6 +12,37 @@ A containerised local financial data-engineering pipeline (Airflow + PySpark + L
 
 ---
 
+## Quick Start & Repo Layout
+
+### Quick Start (Offline Verification)
+
+```bash
+pip install -r requirements.txt pytest
+python scripts/render_readme.py --check
+python -m pytest -q
+```
+
+### Quick Start (Full Local Stack)
+
+```bash
+mkdir -p logs
+cd docker && docker compose up -d && cd ..
+# Airflow UI: http://localhost:8080 (admin / admin) -> trigger nsei_daily_pipeline
+```
+
+### Repo Layout
+
+- `dags/` — Airflow DAG (`nsei_pipeline_dag.py`)
+- `spark_jobs/` — PySpark transform (`transform_nsei.py`) and trading calendar (`nsei_utils.py`)
+- `dbt_project/` — Staging views, marts, seeds, and dbt schema tests
+- `scripts/` — Host backfill, facts harvesting, and README sync/check scripts
+- `notebooks/` — DuckDB demo script and generated rolling-volatility plot
+- `docker/` — Custom Airflow + Spark image, Compose stack, and LocalStack init
+- `tests/` — Offline pytest verification suite
+- `warehouse/` / `results/` — Committed DuckDB warehouse and harvested run facts JSON
+
+---
+
 ## Table of Contents
 
 - [1. What This Project Does](#1-what-this-project-does)

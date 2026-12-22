@@ -28,6 +28,7 @@ _XBOM_CHECKED = False
 
 
 def _get_xbom_calendar():
+    """Lazily load and cache the XBOM exchange calendar if installed."""
     global _XBOM_CAL, _XBOM_CHECKED
     if not _XBOM_CHECKED:
         _XBOM_CHECKED = True
@@ -41,14 +42,14 @@ def _get_xbom_calendar():
 
 def is_trading_day(ds: str) -> bool:
     """Return True if ds (YYYY-MM-DD) is an NSE/BSE equity trading session."""
-    d = date.fromisoformat(ds)
-    if d.weekday() >= 5:
+    target_date = date.fromisoformat(ds)
+    if target_date.weekday() >= 5:
         return False
-    cal = _get_xbom_calendar()
-    if cal is not None:
+    calendar = _get_xbom_calendar()
+    if calendar is not None:
         try:
-            if cal.first_session.date() <= d <= cal.last_session.date():
-                return bool(cal.is_session(ds))
+            if calendar.first_session.date() <= target_date <= calendar.last_session.date():
+                return bool(calendar.is_session(ds))
         except Exception:
             pass
     return ds not in _NSE_HOLIDAYS

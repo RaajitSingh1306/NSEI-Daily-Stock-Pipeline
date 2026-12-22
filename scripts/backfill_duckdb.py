@@ -9,7 +9,7 @@ Splits cleanly into:
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import subprocess
@@ -48,41 +48,42 @@ RAW_COLS = [
 
 
 def download_30_tickers(start: str = "2025-11-15", end: str = "2026-12-12") -> Path:
+    """Download daily OHLCV history for the seeded NSE symbols to CACHE_PARQUET."""
     import yfinance as yf
 
     seeds = pd.read_csv(SEED_CSV)
-    symbols = [s.strip() for s in seeds["symbol"].tolist() if str(s).strip()]
-    tickers = [f"{s}.NS" for s in symbols]
+    symbols = [symbol.strip() for symbol in seeds["symbol"].tolist() if str(symbol).strip()]
+    tickers = [f"{symbol}.NS" for symbol in symbols]
     print(f"Downloading {len(tickers)} NSE symbols ({start} -> {end}) ...")
-    raw = yf.download(tickers, start=start, end=end, interval="1d", group_by="ticker", auto_adjust=True, progress=False, threads=False)
-    if raw.empty:
+    raw_df = yf.download(tickers, start=start, end=end, interval="1d", group_by="ticker", auto_adjust=True, progress=False, threads=False)
+    if raw_df.empty:
         raise RuntimeError("yfinance returned empty DataFrame")
 
     rows = []
-    now_ts = datetime.now(timezone.utc).replace(tzinfo=None)
-    for sym in symbols:
-        tkr = f"{sym}.NS"
-        if isinstance(raw.columns, pd.MultiIndex):
-            if tkr not in raw.columns.get_level_values(0):
+    current_ts = datetime.now(timezone.utc).replace(tzinfo=None)
+    for symbol in symbols:
+        ticker = f"{symbol}.NS"
+        if isinstance(raw_df.columns, pd.MultiIndex):
+            if ticker not in raw_df.columns.get_level_values(0):
                 continue
-            sub = raw[tkr].copy()
+            subset = raw_df[ticker].copy()
         else:
-            sub = raw.copy()
-        sub = sub.dropna(subset=["Close"]).reset_index()
-        sub.columns = [str(c).lower().replace(" ", "_") for c in sub.columns]
-        if "date" in sub.columns:
-            sub = sub.rename(columns={"date": "trade_date"})
-        if sub.empty:
+            subset = raw_df.copy()
+        subset = subset.dropna(subset=["Close"]).reset_index()
+        subset.columns = [str(col).lower().replace(" ", "_") for col in subset.columns]
+        if "date" in subset.columns:
+            subset = subset.rename(columns={"date": "trade_date"})
+        if subset.empty:
             continue
-        sub["symbol"] = sym
-        sub["ingested_at"] = now_ts
-        rows.append(sub[["symbol", "trade_date", "open", "high", "low", "close", "volume", "ingested_at"]])
+        subset["symbol"] = symbol
+        subset["ingested_at"] = current_ts
+        rows.append(subset[["symbol", "trade_date", "open", "high", "low", "close", "volume", "ingested_at"]])
 
-    full = pd.concat(rows, ignore_index=True)
-    full["trade_date"] = pd.to_datetime(full["trade_date"]).dt.date
+    combined_df = pd.concat(rows, ignore_index=True)
+    combined_df["trade_date"] = pd.to_datetime(combined_df["trade_date"]).dt.date
     CACHE_PARQUET.parent.mkdir(parents=True, exist_ok=True)
-    full.to_parquet(CACHE_PARQUET, index=False)
-    print(f"Saved {len(full)} raw rows across {full['symbol'].nunique()} symbols -> {CACHE_PARQUET}")
+    combined_df.to_parquet(CACHE_PARQUET, index=False)
+    print(f"Saved {len(combined_df)} raw rows across {combined_df['symbol'].nunique()} symbols -> {CACHE_PARQUET}")
     return CACHE_PARQUET
 
 
@@ -96,47 +97,48 @@ def transform_features(raw_df: pd.DataFrame, run_id: str = "backfill_30_1y") -> 
 
     # Quarantine bad rows matching transform_nsei.py
     good_mask = df["close"].notna() & (df["close"] > 0) & (df["volume"] > 0) & (df["high"] >= df["low"])
-    clean = df[good_mask].sort_values(["symbol", "trade_date"]).reset_index(drop=True)
+    clean_df = df[good_mask].sort_values(["symbol", "trade_date"]).reset_index(drop=True)
 
-    clean["prev_close"] = clean.groupby("symbol")["close"].shift(1)
-    valid_prev = clean["prev_close"].notna() & (clean["prev_close"] != 0)
-    clean["daily_return"] = np.where(valid_prev, (clean["close"] - clean["prev_close"]) / clean["prev_close"], np.nan)
-    clean["typical_price"] = (clean["high"] + clean["low"] + clean["close"]) / 3.0
-    clean["dollar_volume"] = clean["close"] * clean["volume"].astype(float)
-    clean["intraday_range_pct"] = np.where(
-        clean["open"] != 0,
-        (clean["high"] - clean["low"]) / clean["open"] * 100.0,
+    clean_df["prev_close"] = clean_df.groupby("symbol")["close"].shift(1)
+    valid_prev = clean_df["prev_close"].notna() & (clean_df["prev_close"] != 0)
+    clean_df["daily_return"] = np.where(valid_prev, (clean_df["close"] - clean_df["prev_close"]) / clean_df["prev_close"], np.nan)
+    clean_df["typical_price"] = (clean_df["high"] + clean_df["low"] + clean_df["close"]) / 3.0
+    clean_df["dollar_volume"] = clean_df["close"] * clean_df["volume"].astype(float)
+    clean_df["intraday_range_pct"] = np.where(
+        clean_df["open"] != 0,
+        (clean_df["high"] - clean_df["low"]) / clean_df["open"] * 100.0,
         np.nan,
     )
-    clean["gap_pct"] = np.where(
+    clean_df["gap_pct"] = np.where(
         valid_prev,
-        (clean["open"] - clean["prev_close"]) / clean["prev_close"] * 100.0,
+        (clean_df["open"] - clean_df["prev_close"]) / clean_df["prev_close"] * 100.0,
         np.nan,
     )
-    clean["is_green"] = clean["close"] >= clean["open"]
-    now_ts = datetime.now(timezone.utc).replace(tzinfo=None)
-    if "ingested_at" not in clean.columns:
-        clean["ingested_at"] = now_ts
-    clean["processed_at"] = now_ts
-    clean["pipeline_run_id"] = run_id
-    return clean[RAW_COLS]
+    clean_df["is_green"] = clean_df["close"] >= clean_df["open"]
+    current_ts = datetime.now(timezone.utc).replace(tzinfo=None)
+    if "ingested_at" not in clean_df.columns:
+        clean_df["ingested_at"] = current_ts
+    clean_df["processed_at"] = current_ts
+    clean_df["pipeline_run_id"] = run_id
+    return clean_df[RAW_COLS]
 
 
 def build_warehouse() -> None:
+    """Load enriched rows into DuckDB, run dbt seed/run/test, harvest facts, and render the demo plot."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect(str(DB_PATH))
-    con.execute("CREATE SCHEMA IF NOT EXISTS raw;")
-    cols = {
-        r[0]
-        for r in con.execute(
+    conn = duckdb.connect(str(DB_PATH))
+    conn.execute("CREATE SCHEMA IF NOT EXISTS raw;")
+    existing_columns = {
+        row[0]
+        for row in conn.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_schema='raw' AND table_name='nsei_daily'"
         ).fetchall()
     }
-    if "vwap" in cols and "typical_price" not in cols:
+    if "vwap" in existing_columns and "typical_price" not in existing_columns:
         print("Migrating raw.nsei_daily column vwap -> typical_price ...")
-        con.execute("ALTER TABLE raw.nsei_daily RENAME COLUMN vwap TO typical_price;")
+        conn.execute("ALTER TABLE raw.nsei_daily RENAME COLUMN vwap TO typical_price;")
 
-    con.execute(
+    conn.execute(
         """
         CREATE TABLE IF NOT EXISTS raw.nsei_daily (
             symbol               VARCHAR,
@@ -163,34 +165,34 @@ def build_warehouse() -> None:
     if CACHE_PARQUET.exists():
         raw_df = pd.read_parquet(CACHE_PARQUET)
         enriched = transform_features(raw_df)
-        con.execute("DELETE FROM raw.nsei_daily;")
-        con.register("enriched_df", enriched)
+        conn.execute("DELETE FROM raw.nsei_daily;")
+        conn.register("enriched_df", enriched)
         col_csv = ", ".join(RAW_COLS)
-        con.execute(f"INSERT INTO raw.nsei_daily ({col_csv}) SELECT {col_csv} FROM enriched_df;")
-        con.unregister("enriched_df")
+        conn.execute(f"INSERT INTO raw.nsei_daily ({col_csv}) SELECT {col_csv} FROM enriched_df;")
+        conn.unregister("enriched_df")
         print(f"Loaded {len(enriched)} enriched rows into {DB_PATH}")
     else:
-        n_existing = con.execute("SELECT COUNT(*) FROM raw.nsei_daily").fetchone()[0]
+        n_existing = conn.execute("SELECT COUNT(*) FROM raw.nsei_daily").fetchone()[0]
         print(f"No {CACHE_PARQUET} found; migrated existing {n_existing} rows in {DB_PATH}")
-    con.close()
+    conn.close()
 
     env = dict(os.environ)
     env["NSEI_DB"] = str(DB_PATH.resolve())
     env["NSEI_RUN_RESULTS"] = str((DBT_DIR / "target" / "run_results.json").resolve())
 
-    for subcmd in ("seed", "run", "test"):
-        print(f"Running dbt {subcmd} ...")
-        r = subprocess.run(
-            [sys.executable, "-m", "dbt.cli.main", subcmd, "--profiles-dir", str(DBT_DIR), "--project-dir", str(DBT_DIR)],
+    for dbt_command in ("seed", "run", "test"):
+        print(f"Running dbt {dbt_command} ...")
+        result = subprocess.run(
+            [sys.executable, "-m", "dbt.cli.main", dbt_command, "--profiles-dir", str(DBT_DIR), "--project-dir", str(DBT_DIR)],
             cwd=ROOT,
             env=env,
             capture_output=True,
             text=True,
         )
-        print(r.stdout[-1500:])
-        if r.returncode != 0:
-            print(r.stderr[-1500:])
-            raise RuntimeError(f"dbt {subcmd} failed")
+        print(result.stdout[-1500:])
+        if result.returncode != 0:
+            print(result.stderr[-1500:])
+            raise RuntimeError(f"dbt {dbt_command} failed")
 
     # Harvest facts JSON (preserving historical Airflow container timing table if present)
     prev_timings = None
@@ -198,7 +200,7 @@ def build_warehouse() -> None:
         import json
         prev_timings = json.loads(FACTS_JSON.read_text(encoding="utf-8")).get("task_timing_seconds")
 
-    hr = subprocess.run(
+    harvest_result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "harvest_run_facts.py")],
         cwd=ROOT,
         env=env,
@@ -207,7 +209,7 @@ def build_warehouse() -> None:
         check=True,
     )
     import json
-    facts = json.loads(hr.stdout)
+    facts = json.loads(harvest_result.stdout)
     if prev_timings and ("error" in facts.get("task_timing_seconds", {}) or not facts.get("task_timing_seconds")):
         facts["task_timing_seconds"] = prev_timings
     FACTS_JSON.parent.mkdir(parents=True, exist_ok=True)
@@ -218,12 +220,13 @@ def build_warehouse() -> None:
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--download-only", action="store_true")
-    ap.add_argument("--build-only", action="store_true")
-    ap.add_argument("--start", default="2025-11-15")
-    ap.add_argument("--end", default="2026-12-12")
-    args = ap.parse_args()
+    """Parse CLI flags and run download and/or warehouse build steps."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--download-only", action="store_true")
+    parser.add_argument("--build-only", action="store_true")
+    parser.add_argument("--start", default="2025-11-15")
+    parser.add_argument("--end", default="2026-12-12")
+    args = parser.parse_args()
 
     if args.download_only:
         download_30_tickers(start=args.start, end=args.end)
