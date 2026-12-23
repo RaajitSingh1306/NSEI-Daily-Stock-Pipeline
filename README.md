@@ -1,6 +1,6 @@
 # NSEI Daily Stock Pipeline — Financial Data Lakehouse
 
-**Status:** Partial   ·   **Demo:** none (DuckDB/dbt offline warehouse verified; full Airflow + LocalStack + Spark runs via Docker)
+**Status:** Partial   ·   **Demo:** none (DuckDB/dbt offline warehouse verified; full Airflow + LocalStack + Spark runs via Docker)   ·   **Repo:** [GitHub](https://github.com/RaajitSingh1306/NSEI-Daily-Stock-Pipeline)
 
 An automated financial data lakehouse and rolling-feature store for 30 NSE equities built with **Airflow, Spark, LocalStack S3, DuckDB, and dbt**. The committed warehouse (`warehouse/nsei.duckdb`) was built by **`scripts/backfill_duckdb.py` + dbt-duckdb** (not by the Airflow/Spark/LocalStack Docker path) and holds **7,920 daily OHLCV rows** across **264 trading sessions** (`2025-11-17` to `2026-12-11`), with **27/27 dbt data-quality tests passing** and rolling 20-day features populated at **92.4% completeness** (`7,320 / 7,920` rows, excluding the intentional 20-day warm-up window). Its 20-day rolling Sharpe uses a **6.5% annual risk-free rate** to match the other market projects in this portfolio.
 
