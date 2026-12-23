@@ -114,7 +114,7 @@ rolling AS (
             ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
         ), 0) * 100 AS drawdown_from_20d_high,
 
-        -- Annualised Sharpe (20d, risk-free = 5% p.a., guarded for >=20 return obs)
+        -- Annualised Sharpe (20d, risk-free = 6.5% p.a., guarded for >=20 return obs)
         CASE
             WHEN COUNT(daily_return) OVER (
                     PARTITION BY symbol ORDER BY trade_date
@@ -126,7 +126,7 @@ rolling AS (
                     AVG(daily_return) OVER (
                         PARTITION BY symbol ORDER BY trade_date
                         ROWS BETWEEN 19 PRECEDING AND CURRENT ROW)
-                    - 0.05 / 252
+                    - 0.065 / 252
                  )
                  / STDDEV(daily_return) OVER (
                         PARTITION BY symbol ORDER BY trade_date

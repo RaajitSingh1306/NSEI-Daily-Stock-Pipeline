@@ -2,7 +2,7 @@
 
 **Status:** Partial   ·   **Demo:** none (DuckDB/dbt offline warehouse verified; full Airflow + LocalStack + Spark runs via Docker)
 
-An automated financial data lakehouse and rolling-feature store for 30 NSE equities built with **Airflow, Spark, LocalStack S3, DuckDB, and dbt**. The committed warehouse (`warehouse/nsei.duckdb`) holds **7,920 daily OHLCV rows** across **264 trading sessions** (`2025-11-17` to `2026-12-11`), with **27/27 dbt data-quality tests passing** and rolling 20-day features populated at **92.4% completeness** (`7,320 / 7,920` rows, excluding the intentional 20-day warm-up window).
+An automated financial data lakehouse and rolling-feature store for 30 NSE equities built with **Airflow, Spark, LocalStack S3, DuckDB, and dbt**. The committed warehouse (`warehouse/nsei.duckdb`) was built by **`scripts/backfill_duckdb.py` + dbt-duckdb** (not by the Airflow/Spark/LocalStack Docker path) and holds **7,920 daily OHLCV rows** across **264 trading sessions** (`2025-11-17` to `2026-12-11`), with **27/27 dbt data-quality tests passing** and rolling 20-day features populated at **92.4% completeness** (`7,320 / 7,920` rows, excluding the intentional 20-day warm-up window). Its 20-day rolling Sharpe uses a **6.5% annual risk-free rate** to match the other market projects in this portfolio.
 
 ## Problem
 
@@ -82,7 +82,7 @@ docker compose -f docker/docker-compose.yml up -d
 <!-- RESULTS:START -->
 ### Verified warehouse & dbt run (`results/nsei_run_facts.json`)
 
-Every number in this section is generated from `results/nsei_run_facts.json` (harvested `2026-12-13T15:40:29+00:00`, Python `3.15.2`, DuckDB `2.0.1`, dbt-core `1.12.7`, dbt-duckdb `1.11.1`). Scope: **30 NSE symbols**, **264 trading sessions** (`2025-11-17` to `2026-12-11`), **7,920 daily OHLCV rows**.
+Every number in this section is generated from `results/nsei_run_facts.json` (harvested `2026-12-23T05:30:43+00:00`, Python `3.15.2`, DuckDB `2.0.1`, dbt-core `1.12.7`, dbt-duckdb `1.11.1`). Scope: **30 NSE symbols**, **264 trading sessions** (`2025-11-17` to `2026-12-11`), **7,920 daily OHLCV rows**.
 
 ### Warehouse layer inventory
 

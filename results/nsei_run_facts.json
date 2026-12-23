@@ -3,7 +3,7 @@
   "dbt_last_invocation": {
     "command": "test",
     "dbt_version": "1.12.7",
-    "generated_at": "2026-12-13T15:40:28.276376Z",
+    "generated_at": "2026-12-23T05:30:43.241066Z",
     "n_results": 27,
     "status_counts": {
       "pass": 27
@@ -1139,7 +1139,7 @@
       }
     }
   },
-  "generated_at_utc": "2026-12-13T15:40:29+00:00",
+  "generated_at_utc": "2026-12-23T05:30:43+00:00",
   "python": "3.15.2",
   "task_timing_seconds": {
     "2025-04-25": {
